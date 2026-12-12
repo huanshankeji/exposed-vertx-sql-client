@@ -290,19 +290,31 @@ if (dialectSupportsDeleteIgnore) {
 }
 ```
 
-#### **Highly experimental**: Extension CRUD DSLs with [Exposed GADT mapping](https://github.com/huanshankeji/exposed-gadt-mapping)
+#### Experimental CRUD extensions with Exposed data mappers
 
-Please read [that library's basic usage guide](https://github.com/huanshankeji/exposed-gadt-mapping?tab=readme-ov-file#basic-usage-guide) first. Here are examples of this library that correspond to [that library's CRUD operations](https://github.com/huanshankeji/exposed-gadt-mapping?tab=readme-ov-file#crud-operations).
-
-These APIs are also **highly experimental and subject to change**.
-
-Gradle dependency configuration (only needed since v0.5.0):
+The `crud-with-mapper` module accepts `DataQueryMapper` for reads and `DataUpdateMapper` for writes. It exposes both interfaces from `kotlin-common-exposed` in the `com.huanshankeji.exposed.datamapping` package.
 
 ```kotlin
 implementation("com.huanshankeji:exposed-vertx-sql-client-crud-with-mapper:$libraryVersion")
 ```
 
-Example code:
+For example, implement `DataMapper` to read and write the `name` column of the `Examples` table defined above.
+
+```kotlin
+val nameMapper = object : DataMapper<String> {
+    override val neededColumns = listOf(Examples.name)
+    override fun resultRowToData(resultRow: ResultRow) = resultRow[Examples.name]
+
+    override fun setUpdateBuilder(data: String, updateBuilder: UpdateBuilder<*>) {
+        updateBuilder[Examples.name] = data
+    }
+}
+
+databaseClient.insertWithMapper(Examples, "A", nameMapper)
+val names = databaseClient.selectWithMapper(Examples, nameMapper)
+```
+
+The following example uses reflection-based mappers. It requires a separate `exposed-gadt-mapping` dependency that uses the shared interfaces. [Mapper setup](https://github.com/huanshankeji/exposed-gadt-mapping#basic-usage-guide)
 
 ```kotlin
 val directorId = 1

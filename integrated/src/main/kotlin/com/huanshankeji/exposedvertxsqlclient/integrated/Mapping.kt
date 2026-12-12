@@ -1,5 +1,8 @@
+@file:OptIn(ExperimentalApi::class)
+
 package com.huanshankeji.exposedvertxsqlclient.integrated
 
+import com.huanshankeji.ExperimentalApi
 import com.huanshankeji.exposed.datamapping.classproperty.PropertyColumnMappingConfig
 import com.huanshankeji.exposed.datamapping.classproperty.reflectionBasedClassPropertyDataMapper
 import com.huanshankeji.exposedvertxsqlclient.DatabaseClient
