@@ -2,6 +2,8 @@ package com.huanshankeji.exposedvertxsqlclient.integrated
 
 import com.huanshankeji.exposedvertxsqlclient.ExperimentalEvscApi
 import com.huanshankeji.exposedvertxsqlclient.ReusingJdbcTransactionExposedTransactionProvider
+import com.huanshankeji.exposedvertxsqlclient.testcontainers.connectionConfig
+import com.huanshankeji.exposedvertxsqlclient.toUniversalEvscConfig
 import com.huanshankeji.testcontainers.LatestPostgreSQLContainer
 import io.kotest.core.extensions.install
 import io.kotest.core.spec.style.FunSpec
@@ -12,6 +14,8 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.types.shouldBeSameInstanceAs
 import io.kotest.matchers.types.shouldNotBeSameInstanceAs
+import io.vertx.core.Vertx
+import kotlinx.coroutines.future.await
 import org.jetbrains.exposed.v1.core.DatabaseConfig
 import org.jetbrains.exposed.v1.core.Schema
 import org.jetbrains.exposed.v1.core.Table
@@ -46,6 +50,15 @@ class JdbcTransactionExposedTransactionProviderTests : FunSpec({
 
     val table = object : Table("example") {
         val id = integer("id")
+    }
+
+    test("the PostgreSQL example creates the schema and executes CRUD with the closed provider") {
+        val vertx = Vertx.vertx()
+        try {
+            examples(vertx, container.connectionConfig().toUniversalEvscConfig())
+        } finally {
+            vertx.close().toCompletionStage().await()
+        }
     }
 
     test("closed factory caches metadata at initialization and shares it with providers on the same database") {

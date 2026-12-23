@@ -9,12 +9,11 @@ import com.huanshankeji.exposedvertxsqlclient.postgresql.PgDatabaseClientConfig
 import com.huanshankeji.exposedvertxsqlclient.postgresql.exposed.exposedDatabaseConnectPostgresql
 import com.huanshankeji.exposedvertxsqlclient.postgresql.local.defaultPostgresqlLocalConnectionConfig
 import com.huanshankeji.exposedvertxsqlclient.postgresql.vertx.pgclient.createPgClient
-import com.huanshankeji.exposedvertxsqlclient.postgresql.vertx.pgclient.createPgConnection
-import com.huanshankeji.exposedvertxsqlclient.postgresql.vertx.pgclient.createPgPool
 import io.vertx.core.Verticle
 import io.vertx.core.Vertx
 import io.vertx.sqlclient.SqlClient
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withContext
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.dao.id.IntIdTable
@@ -53,46 +52,33 @@ object Alternatives {
         ConnectionConfig.Socket("localhost", user = "user", password = "password", database = "database")
 }
 
-suspend fun examples(vertx: Vertx) {
+suspend fun examples(vertx: Vertx) = examples(vertx, evscConfig)
+
+internal suspend fun examples(vertx: Vertx, evscConfig: EvscConfig) {
     /** It may be more efficient to reuse a single shared [Database] to generate SQLs in multiple [DatabaseClient]s for [SqlClient]s in respective [Verticle]s. */
     val exposedDatabase = evscConfig.exposedConnectionConfig.exposedDatabaseConnectPostgresql()
-
-    val sqlClient = createPgClient(vertx, evscConfig.vertxSqlClientConnectionConfig)
-    val pool = createPgPool(vertx, evscConfig.vertxSqlClientConnectionConfig)
-    val sqlConnection = createPgConnection(vertx, evscConfig.vertxSqlClientConnectionConfig)
-
-    val vertxSqlClient = sqlClient
 
     val transactionProvider = withContext(Dispatchers.IO) {
         ReusingJdbcTransactionExposedTransactionProvider.createWithClosedTransaction(exposedDatabase)
     }
-    val databaseClient = DatabaseClient(
-        vertxSqlClient,
-        PgDatabaseClientConfig(transactionProvider)
-    )
+    val sqlClient = createPgClient(vertx, evscConfig.vertxSqlClientConnectionConfig)
+    try {
+        val databaseClient = DatabaseClient(
+            sqlClient,
+            PgDatabaseClientConfig(transactionProvider)
+        )
 
-    // put in `Vertx.executeBlocking` or `Dispatchers.IO` if needed
-    createTablesWithExposedTransaction()
+        // for copying to README.md
+        withContext(Dispatchers.IO) {
+            transaction(exposedDatabase) {
+                SchemaUtils.create(*tables)
+            }
+        }
 
-    val crudSupportConfig = CrudSupportConfig.POSTGRESQL
-    crudWithStatements(databaseClient, crudSupportConfig)
-    crudExtensions(databaseClient, crudSupportConfig)
-}
-
-// for copying to README.md
-private fun allWaysOfCreatingTables(databaseClient: DatabaseClient<SqlClient>, exposedDatabase: Database) {
-    // put in `Vertx.executeBlocking` or `Dispatchers.IO` if needed
-
-    databaseClient.exposedTransaction {
-        SchemaUtils.create(*tables)
-    }
-
-    transaction(exposedDatabase) {
-        SchemaUtils.create(*tables)
-    }
-
-    transaction {
-        SchemaUtils.create(*tables)
+        // Both examples assume a fresh table with IDs starting at 1. Run one or the other.
+        crudWithStatements(databaseClient, CrudSupportConfig.POSTGRESQL)
+    } finally {
+        sqlClient.close().toCompletionStage().await()
     }
 }
 
