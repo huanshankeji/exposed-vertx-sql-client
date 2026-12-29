@@ -112,25 +112,20 @@ Create an Exposed `Database` with the `ConnectionConfig.Socket`, which can be sh
 val exposedDatabase = evscConfig.exposedConnectionConfig.exposedDatabaseConnectPostgresql()
 ```
 
-Create a Vert.x `SqlClient` with the `ConnectionConfig`, preferably in a `Verticle`:
+Create a provider once per verticle, for example in `CoroutineVerticle.start`. `createWithClosedTransaction` caches SQL metadata on the shared Exposed `Database` in an independent read-only transaction. It closes any acquired JDBC connection before returning. Run this blocking initialization on `Dispatchers.IO`, then create the Vert.x client back on the verticle context.
 
 ```kotlin
+val transactionProvider = withContext(Dispatchers.IO) {
+    ReusingJdbcTransactionExposedTransactionProvider.createWithClosedTransaction(exposedDatabase)
+}
 val sqlClient = createPgClient(vertx, evscConfig.vertxSqlClientConnectionConfig)
-val pool = createPgPool(vertx, evscConfig.vertxSqlClientConnectionConfig)
-val sqlConnection = createPgConnection(vertx, evscConfig.vertxSqlClientConnectionConfig)
-```
-
-Create a transaction provider once during initialization. `createWithClosedTransaction` runs an independent read-only Exposed transaction to cache the metadata used for SQL preparation on the Exposed `Database`. It closes any connection it acquired before returning and retains the transaction object for SQL preparation. Run initialization where blocking JDBC I/O is allowed, for example with `withContext(Dispatchers.IO)` from a coroutine. Providers that share the same `Database` also share its metadata cache.
-
-Then create a `DatabaseClient` with the provided Vert.x `SqlClient` and that provider, preferably in a `Verticle`:
-
-```kotlin
-val transactionProvider = ReusingJdbcTransactionExposedTransactionProvider.createWithClosedTransaction(exposedDatabase)
 val databaseClient = DatabaseClient(
-    vertxSqlClient,
+    sqlClient,
     PgDatabaseClientConfig(transactionProvider)
 )
 ```
+
+You can also pass a pool from `createPgPool` or a dedicated connection from `createPgConnection` to `DatabaseClient`.
 
 **About `StatementPreparationExposedTransactionProvider`:**
 
@@ -148,7 +143,7 @@ The `DatabaseClient` uses a `StatementPreparationExposedTransactionProvider` to 
 
 - **`createWithOpenTransaction` (experimental)**: Keeps an independent transaction open. Exposed acquires the connection lazily. Run preparation where blocking is allowed, and close `transactionProvider.jdbcTransaction` after its last use. This variant uses the transaction manager directly and does not apply configured default-schema setup.
 
-- **`DatabaseExposedTransactionProvider`**: Creates a new transaction for each SQL preparation call. This is kept as a fallback solution in case the `ReusingJdbcTransactionExposedTransactionProvider` approach has issues with future Exposed API changes (see note above).
+- **`DatabaseExposedTransactionProvider`**: Creates a new transaction for each SQL preparation call. This is kept as a fallback solution in case the `ReusingJdbcTransactionExposedTransactionProvider` approach has issues with future Exposed API changes (see note above). For Oracle, pass `Connection.TRANSACTION_READ_COMMITTED` as the second constructor argument because Oracle JDBC rejects the default `TRANSACTION_READ_UNCOMMITTED` when it opens a connection.
 
 #### Alternatives to `EvscConfig`
 
@@ -180,35 +175,23 @@ object Examples : IntIdTable("examples") {
 val tables = arrayOf(Examples)
 ```
 
-### Use `exposedTransaction` or `transaction` from Exposed to execute original blocking Exposed code
+### Run blocking Exposed operations
 
-For example, to create tables:
+For operations such as schema creation, start a separate Exposed transaction on the same `Database`. The reusable transaction is for SQL preparation only. The deprecated `databaseClient.exposedTransaction` requires a `DatabaseExposedTransactionProvider` and throws a `ClassCastException` with either factory on `ReusingJdbcTransactionExposedTransactionProvider`.
 
 ```kotlin
-databaseClient.exposedTransaction {
-    SchemaUtils.create(*tables)
+withContext(Dispatchers.IO) {
+    transaction(exposedDatabase) {
+        SchemaUtils.create(*tables)
+    }
 }
 ```
 
-You can also use the `transaction` API from Exposed directly:
-
-```kotlin
-transaction(exposedDatabase) {
-    SchemaUtils.create(*tables)
-}
-```
-
-Or use the thread-local `Database` instance implicitly following Exposed conventions:
-
-```kotlin
-transaction {
-    SchemaUtils.create(*tables)
-}
-```
-
-If you execute blocking Exposed statements inside `Verticle`s or event loop threads that you shouldn't block, you should use Vert.x `Vertx.executeBlocking` or Coroutines `Dispatchers.IO`.
+You can also use Vert.x `executeBlocking` to run the transaction off the event loop.
 
 ### CRUD (DML and DQL) operations with `DatabaseClient`
+
+The core and extension examples are alternatives. Each assumes a fresh table with IDs starting at 1.
 
 #### Core APIs
 
